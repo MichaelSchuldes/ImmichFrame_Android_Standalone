@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.Log
 import androidx.preference.PreferenceManager
 import kotlinx.coroutines.CoroutineScope
@@ -63,7 +64,8 @@ class ImmichManager(private val context: Context) {
         val primaryColor: String?,
         val secondaryColor: String?,
         val baseFontSize: String?,
-        val recentDays: Int = 0
+        val recentDays: Int = 0,
+        val certificatePin: String = ""
     )
 
     private val assetQueue = Collections.synchronizedList(mutableListOf<ImmichAsset>())
@@ -164,6 +166,10 @@ class ImmichManager(private val context: Context) {
         val locFormat = prefs.getString("imageLocationFormat", "City, Country")
             ?.takeIf { it.isNotBlank() } ?: "City, Country"
 
+        val certificatePin = prefs.getString("tls_pin_sha256", "")
+            ?.trim()
+            .orEmpty()
+
         val primaryColor = prefs.getString("primaryColor", "#FFFFFF")
         val secondaryColor = prefs.getString("secondaryColor", "#000000")
         val baseFontSize = prefs.getString("baseFontSize", "24px")
@@ -196,7 +202,8 @@ class ImmichManager(private val context: Context) {
             primaryColor = primaryColor,
             secondaryColor = secondaryColor,
             baseFontSize = baseFontSize,
-            recentDays = recentDays
+            recentDays = recentDays,
+            certificatePin = certificatePin
         )
     }
 
@@ -218,7 +225,7 @@ class ImmichManager(private val context: Context) {
         val retrofit = Retrofit.Builder()
             .baseUrl(settings.serverUrl)
             .client(
-                okHttpClient.newBuilder()
+                immichHttpClient(settings).newBuilder()
                     .addInterceptor { chain ->
                         val req = chain.request().newBuilder()
                         if (settings.apiKey.isNotBlank()) {
@@ -244,6 +251,12 @@ class ImmichManager(private val context: Context) {
             return
         }
 
+        val certificatePin = PreferenceManager
+            .getDefaultSharedPreferences(context)
+            .getString("tls_pin_sha256", "")
+            ?.trim()
+            .orEmpty()
+
         val testSettings = FrameSettings(
             serverUrl = normalized,
             apiKey = apiKey.trim(),
@@ -268,7 +281,8 @@ class ImmichManager(private val context: Context) {
             primaryColor = null,
             secondaryColor = null,
             baseFontSize = null,
-            recentDays = 0
+            recentDays = 0,
+            certificatePin = certificatePin
         )
 
         val apiService = createApiService(testSettings)
@@ -915,7 +929,7 @@ class ImmichManager(private val context: Context) {
             .build()
 
         return try {
-            val response = okHttpClient.newCall(request).execute()
+            val response = immichHttpClient(settings).newCall(request).execute()
             if (!response.isSuccessful) {
                 response.close()
                 return null
@@ -1002,6 +1016,20 @@ class ImmichManager(private val context: Context) {
             .joinToString(", ")
     }
 
+    private fun immichHttpClient(settings: FrameSettings): OkHttpClient {
+        val pinnedHost = Uri.parse(settings.serverUrl).host ?: return okHttpClient
+        if (settings.certificatePin.isBlank()) {
+            return okHttpClient
+        }
+        return okHttpClient.newBuilder()
+            .certificatePinner(
+                CertificatePinner.Builder()
+                    .add(pinnedHost, settings.certificatePin)
+                    .build()
+            )
+            .build()
+    }
+
     private fun buildOkHttpClient(): OkHttpClient {
         val builder = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -1011,13 +1039,6 @@ class ImmichManager(private val context: Context) {
                     ConnectionSpec.MODERN_TLS,
                     ConnectionSpec.COMPATIBLE_TLS
                 )
-            )
-            .certificatePinner(
-                CertificatePinner.Builder()
-                    // ISRG Root X1 pins the publicly-trusted chain used by the
-                    // server; update if the Immich host ever changes CA
-                    .add(PINNED_HOSTNAME, PINNED_SPKI_SHA256)
-                    .build()
             )
 
         try {
@@ -1077,13 +1098,6 @@ class ImmichManager(private val context: Context) {
     }
 
     companion object {
-        // Pinned CA (ISRG Root X1 SPKI SHA-256) for the configured Immich host.
-        // If the server chains to a different CA, add its hash here — a host
-        // that is not listed here simply goes unpinned.
-        private const val PINNED_HOSTNAME = "foto.hv39.se"
-        private const val PINNED_SPKI_SHA256 =
-            "sha256/C5+lpZ7tcVwmwQIMcRtPbsQtWLABXhQzejna0wHFr8M="
-
         const val PREFETCH_TARGET = 5
         const val MIN_HISTORY_KEEP = 5
         const val MAX_HISTORY_KEEP = 8
