@@ -33,6 +33,7 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
+import okhttp3.CertificatePinner
 import okhttp3.ConnectionSpec
 
 class ImmichManager(private val context: Context) {
@@ -203,7 +204,8 @@ class ImmichManager(private val context: Context) {
         var clean = url.trim()
         if (clean.isBlank()) return ""
         if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
-            clean = "http://$clean"
+            // Scheme-less entries are upgraded to TLS, never cleartext
+            clean = "https://$clean"
         }
         if (!clean.endsWith("/")) {
             clean = "$clean/"
@@ -1007,9 +1009,15 @@ class ImmichManager(private val context: Context) {
             .connectionSpecs(
                 listOf(
                     ConnectionSpec.MODERN_TLS,
-                    ConnectionSpec.COMPATIBLE_TLS,
-                    ConnectionSpec.CLEARTEXT
+                    ConnectionSpec.COMPATIBLE_TLS
                 )
+            )
+            .certificatePinner(
+                CertificatePinner.Builder()
+                    // ISRG Root X1 pins the publicly-trusted chain used by the
+                    // server; update if the Immich host ever changes CA
+                    .add(PINNED_HOSTNAME, PINNED_SPKI_SHA256)
+                    .build()
             )
 
         try {
@@ -1069,6 +1077,13 @@ class ImmichManager(private val context: Context) {
     }
 
     companion object {
+        // Pinned CA (ISRG Root X1 SPKI SHA-256) for the configured Immich host.
+        // If the server chains to a different CA, add its hash here — a host
+        // that is not listed here simply goes unpinned.
+        private const val PINNED_HOSTNAME = "foto.hv39.se"
+        private const val PINNED_SPKI_SHA256 =
+            "sha256/C5+lpZ7tcVwmwQIMcRtPbsQtWLABXhQzejna0wHFr8M="
+
         const val PREFETCH_TARGET = 5
         const val MIN_HISTORY_KEEP = 5
         const val MAX_HISTORY_KEEP = 8
