@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.Log
 import androidx.preference.PreferenceManager
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +34,7 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
+import okhttp3.CertificatePinner
 import okhttp3.ConnectionSpec
 
 class ImmichManager(private val context: Context) {
@@ -62,7 +64,8 @@ class ImmichManager(private val context: Context) {
         val primaryColor: String?,
         val secondaryColor: String?,
         val baseFontSize: String?,
-        val recentDays: Int = 0
+        val recentDays: Int = 0,
+        val certificatePin: String = ""
     )
 
     private val assetQueue = Collections.synchronizedList(mutableListOf<ImmichAsset>())
@@ -163,6 +166,10 @@ class ImmichManager(private val context: Context) {
         val locFormat = prefs.getString("imageLocationFormat", "City, Country")
             ?.takeIf { it.isNotBlank() } ?: "City, Country"
 
+        val certificatePin = prefs.getString("tls_pin_sha256", "")
+            ?.trim()
+            .orEmpty()
+
         val primaryColor = prefs.getString("primaryColor", "#FFFFFF")
         val secondaryColor = prefs.getString("secondaryColor", "#000000")
         val baseFontSize = prefs.getString("baseFontSize", "24px")
@@ -195,7 +202,8 @@ class ImmichManager(private val context: Context) {
             primaryColor = primaryColor,
             secondaryColor = secondaryColor,
             baseFontSize = baseFontSize,
-            recentDays = recentDays
+            recentDays = recentDays,
+            certificatePin = certificatePin
         )
     }
 
@@ -203,7 +211,8 @@ class ImmichManager(private val context: Context) {
         var clean = url.trim()
         if (clean.isBlank()) return ""
         if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
-            clean = "http://$clean"
+            // Scheme-less entries are upgraded to TLS, never cleartext
+            clean = "https://$clean"
         }
         if (!clean.endsWith("/")) {
             clean = "$clean/"
@@ -216,7 +225,7 @@ class ImmichManager(private val context: Context) {
         val retrofit = Retrofit.Builder()
             .baseUrl(settings.serverUrl)
             .client(
-                okHttpClient.newBuilder()
+                immichHttpClient(settings).newBuilder()
                     .addInterceptor { chain ->
                         val req = chain.request().newBuilder()
                         if (settings.apiKey.isNotBlank()) {
@@ -242,6 +251,12 @@ class ImmichManager(private val context: Context) {
             return
         }
 
+        val certificatePin = PreferenceManager
+            .getDefaultSharedPreferences(context)
+            .getString("tls_pin_sha256", "")
+            ?.trim()
+            .orEmpty()
+
         val testSettings = FrameSettings(
             serverUrl = normalized,
             apiKey = apiKey.trim(),
@@ -266,7 +281,8 @@ class ImmichManager(private val context: Context) {
             primaryColor = null,
             secondaryColor = null,
             baseFontSize = null,
-            recentDays = 0
+            recentDays = 0,
+            certificatePin = certificatePin
         )
 
         val apiService = createApiService(testSettings)
@@ -913,7 +929,7 @@ class ImmichManager(private val context: Context) {
             .build()
 
         return try {
-            val response = okHttpClient.newCall(request).execute()
+            val response = immichHttpClient(settings).newCall(request).execute()
             if (!response.isSuccessful) {
                 response.close()
                 return null
@@ -1000,6 +1016,20 @@ class ImmichManager(private val context: Context) {
             .joinToString(", ")
     }
 
+    private fun immichHttpClient(settings: FrameSettings): OkHttpClient {
+        val pinnedHost = Uri.parse(settings.serverUrl).host ?: return okHttpClient
+        if (settings.certificatePin.isBlank()) {
+            return okHttpClient
+        }
+        return okHttpClient.newBuilder()
+            .certificatePinner(
+                CertificatePinner.Builder()
+                    .add(pinnedHost, settings.certificatePin)
+                    .build()
+            )
+            .build()
+    }
+
     private fun buildOkHttpClient(): OkHttpClient {
         val builder = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -1007,8 +1037,7 @@ class ImmichManager(private val context: Context) {
             .connectionSpecs(
                 listOf(
                     ConnectionSpec.MODERN_TLS,
-                    ConnectionSpec.COMPATIBLE_TLS,
-                    ConnectionSpec.CLEARTEXT
+                    ConnectionSpec.COMPATIBLE_TLS
                 )
             )
 

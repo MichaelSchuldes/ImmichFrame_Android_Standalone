@@ -84,6 +84,8 @@ object SettingsBackupHelper {
 
             val json = JSONObject()
             for ((key, value) in allEntries) {
+                // The API key is a credential: never mirror it to external storage
+                if (key == "immich_api_key") continue
                 when (value) {
                     is Boolean -> json.put(key, value)
                     is Int -> json.put(key, value)
@@ -160,6 +162,8 @@ object SettingsBackupHelper {
             var count = 0
             while (keys.hasNext()) {
                 val key = keys.next()
+                // Never restore credentials from untrusted external files
+                if (key == "immich_api_key") continue
                 val value = json.get(key)
                 when (value) {
                     is Boolean -> editor.putBoolean(key, value)

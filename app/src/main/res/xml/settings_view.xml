@@ -5,7 +5,7 @@
             android:key="immich_server_url"
             android:title="Immich Server URL"
             android:dialogTitle="Immich Server URL"
-            android:summary="e.g. http://192.168.1.100:2283"
+            android:summary="e.g. https://immich.mydomain.com"
             android:inputType="textUri" />
         <EditTextPreference
             android:key="immich_api_key"
@@ -122,6 +122,12 @@
             android:defaultValue="h:mm a"
             android:title="Clock Time Format"
             android:dialogTitle="Clock Time Format" />
+        <EditTextPreference
+            android:key="tls_pin_sha256"
+            android:defaultValue=""
+            android:title="Certificate Pin (Optional)"
+            android:dialogTitle="SPKI SHA-256 pin"
+            android:summary="Optional SPKI pin for your Immich host (e.g. sha256/ABC...); leave empty for normal validation" />
         <EditTextPreference
             android:key="primaryColor"
             android:defaultValue="#FFFFFF"

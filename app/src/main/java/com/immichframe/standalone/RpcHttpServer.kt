@@ -10,7 +10,9 @@ class RpcHttpServer(
     private val onSettingsCommand: () -> Unit,
     private val onBrightnessCommand: (Float) -> Unit,
     private val onInfoCommand: () -> Unit = {},
-) : NanoHTTPD(53287) {
+// Bound to loopback only: the frame is the active participant and needs no
+// remote control, so the port must not be reachable from the LAN/WiFi.
+) : NanoHTTPD("127.0.0.1", 53287) {
 
     override fun serve(session: IHTTPSession): Response {
         return when (session.uri) {
